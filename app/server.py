@@ -396,6 +396,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, "Không dùng mật khẩu mẫu")
             auth = self.headers.get("Authorization", "")
             _db().set_password(u["id"], new, auth[7:] if auth.startswith("Bearer ") else "")
+            _db().add_account_log(u["username"], "DOI_MAT_KHAU", u["username"], "Tự đổi mật khẩu")
             return {"ok": True}
 
         if parts and parts[0] == "users":
@@ -404,6 +405,8 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["users"] and method == "GET":
                 rows = _db().q("SELECT id, username, full_name, role, active FROM users ORDER BY id")
                 return {"users": [{**r, "role_label": S.ROLES.get(r["role"], r["role"])} for r in rows]}
+            if parts == ["users", "logs"] and method == "GET":
+                return {"logs": _db().account_logs()}
             if len(parts) == 3 and parts[1].isdigit() and parts[2] == "password" and method == "POST":
                 body = self._body_json()
                 target = _db().one("SELECT * FROM users WHERE id=?", (int(parts[1]),))
@@ -419,6 +422,8 @@ class Handler(BaseHTTPRequestHandler):
                 if new == DEFAULT_PASSWORD:
                     raise ApiError(400, "Không dùng mật khẩu mẫu")
                 _db().set_password(target["id"], new)
+                _db().add_account_log(u["username"], "DAT_LAI_MAT_KHAU", target["username"],
+                                      "Quản trị đặt lại mật khẩu")
                 return {"ok": True}
             raise ApiError(404, "Không tìm thấy")
 

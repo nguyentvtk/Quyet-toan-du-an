@@ -105,11 +105,32 @@ async function openUsersDialog() {
       ${users.map((x) => `<tr><td>${esc(x.username)}${x.active ? "" : ` <span class="muted">(đã khóa)</span>`}</td><td>${esc(x.full_name)}</td><td>${esc(x.role_label)}</td>
         <td>${x.username === S.me.username ? `<span class="muted">Tài khoản của bạn</span>` : `<button class="ghost sm" data-uid="${x.id}">Đặt lại mật khẩu</button>`}</td></tr>`).join("")}
       </tbody></table></div>
-      <div class="actions" style="justify-content:flex-end;margin-top:12px"><button id="us-close">Đóng</button></div>`;
+      <div class="actions" style="justify-content:space-between;margin-top:12px">
+        <button class="ghost" id="us-logs">Nhật ký tài khoản</button><button id="us-close">Đóng</button></div>`;
     document.getElementById("us-close").onclick = close;
+    document.getElementById("us-logs").onclick = showLogs;
     box.querySelectorAll("button[data-uid]").forEach((b) => {
       b.onclick = () => showReset(users.find((x) => String(x.id) === b.dataset.uid));
     });
+  };
+
+  const ACC_ACT = { DOI_MAT_KHAU: "Tự đổi mật khẩu", DAT_LAI_MAT_KHAU: "Quản trị đặt lại mật khẩu" };
+  const showLogs = async () => {
+    box.innerHTML = `<h2 id="us-title">Nhật ký tài khoản</h2><p class="muted">Đang tải…</p>`;
+    let body;
+    try {
+      const logs = (await api("GET", "/api/users/logs")).logs;
+      body = logs.length
+        ? `<div class="tbl-wrap"><table class="g"><thead><tr><th>Thời điểm</th><th>Người thực hiện</th><th>Thao tác</th><th>Tài khoản</th></tr></thead><tbody>
+          ${logs.map((l) => `<tr><td>${esc(l.ts)}</td><td>${esc(l.username)}</td><td>${esc(ACC_ACT[l.action] || l.action)}</td><td>${esc(l.target || "")}</td></tr>`).join("")}
+          </tbody></table></div><p class="muted" style="font-size:12px">Hiện tối đa 200 dòng gần nhất. Nhật ký không lưu mật khẩu.</p>`
+        : `<p class="muted">Chưa có lần đổi hoặc đặt lại mật khẩu nào.</p>`;
+    } catch (e) { body = `<div class="msg err">${esc(e.message)}</div>`; }
+    box.innerHTML = `<h2 id="us-title">Nhật ký tài khoản</h2>${body}
+      <div class="actions" style="justify-content:space-between;margin-top:12px">
+        <button class="ghost" id="us-back">Quay lại</button><button id="us-close">Đóng</button></div>`;
+    document.getElementById("us-back").onclick = () => showList();
+    document.getElementById("us-close").onclick = close;
   };
 
   const showReset = (t) => {

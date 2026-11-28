@@ -25,6 +25,9 @@ create table if not exists app.logs(
     ts text not null, username text, action text not null, form text, field text,
     old_value text, new_value text, note text);
 create index if not exists idx_logs_project on app.logs(project_id, id);
+create table if not exists app.account_logs(
+    id bigserial primary key, ts text not null, username text not null, action text not null,
+    target text, note text);
 create table if not exists app.blobs(
     key text primary key, project_id bigint references app.projects(id) on delete cascade, data text not null);
 
@@ -36,6 +39,7 @@ alter table app.forms enable row level security;
 alter table app.attachments enable row level security;
 alter table app.logs enable row level security;
 alter table app.blobs enable row level security;
+alter table app.account_logs enable row level security;
 
 create or replace function public.qt_rpc(p_key text, p_mode text, p_sql text)
 returns jsonb language plpgsql security definer set search_path = app, pg_temp as $$

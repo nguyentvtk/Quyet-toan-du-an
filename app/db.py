@@ -71,11 +71,20 @@ CREATE TABLE IF NOT EXISTS logs(
     note TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_logs_project ON logs(project_id, id);
+CREATE TABLE IF NOT EXISTS account_logs(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    username TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT,
+    note TEXT
+);
 """
 
 
 def now_str():
-    return time.strftime("%Y-%m-%d %H:%M:%S")
+    """Giờ Việt Nam (UTC+7), không phụ thuộc múi giờ của máy chủ."""
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() + 7 * 3600))
 
 
 def hash_password(password, salt=None):
@@ -128,6 +137,15 @@ class BaseDB:
 
     def delete_session(self, token):
         self.exec("DELETE FROM sessions WHERE token=?", (token,))
+
+    # ---- nhật ký tài khoản (không gắn với dự án) ----
+    def add_account_log(self, username, action, target=None, note=None):
+        self.exec("INSERT INTO account_logs(ts, username, action, target, note) VALUES(?,?,?,?,?)",
+                  (now_str(), username, action, target, note))
+
+    def account_logs(self, limit=200):
+        return self.q("SELECT id, ts, username, action, target, note FROM account_logs "
+                      "ORDER BY id DESC LIMIT ?", (int(limit),))
 
     # ---- projects & forms ----
     def add_log(self, project_id, username, action, form=None, field=None, old=None, new=None, note=None):
