@@ -105,7 +105,8 @@ async function openUsersDialog() {
       ${users.map((x) => `<tr><td>${esc(x.username)}${x.active ? "" : ` <span class="muted">(đã khóa)</span>`}</td><td>${esc(x.full_name)}</td><td>${esc(x.role_label)}</td>
         <td><button class="ghost sm" data-edit="${x.id}">Sửa</button>
           ${x.username === S.me.username ? `<span class="muted">Tài khoản của bạn</span>` : `<button class="ghost sm" data-uid="${x.id}">Đặt lại mật khẩu</button>
-          <button class="ghost sm" data-lock="${x.id}">${x.active ? "Khóa" : "Mở khóa"}</button>`}</td></tr>`).join("")}
+          <button class="ghost sm" data-lock="${x.id}">${x.active ? "Khóa" : "Mở khóa"}</button>
+          <button class="ghost sm" data-del="${x.id}">Xóa</button>`}</td></tr>`).join("")}
       </tbody></table></div>
       <div class="actions" style="justify-content:space-between;margin-top:12px">
         <span><button class="ghost" id="us-add">+ Tạo tài khoản</button>
@@ -113,6 +114,9 @@ async function openUsersDialog() {
     document.getElementById("us-close").onclick = close;
     document.getElementById("us-logs").onclick = showLogs;
     document.getElementById("us-add").onclick = showCreate;
+    box.querySelectorAll("button[data-del]").forEach((b) => {
+      b.onclick = () => showDelete(users.find((x) => String(x.id) === b.dataset.del));
+    });
     box.querySelectorAll("button[data-edit]").forEach((b) => {
       b.onclick = () => showEdit(users.find((x) => String(x.id) === b.dataset.edit));
     });
@@ -130,6 +134,35 @@ async function openUsersDialog() {
     box.querySelectorAll("button[data-uid]").forEach((b) => {
       b.onclick = () => showReset(users.find((x) => String(x.id) === b.dataset.uid));
     });
+  };
+
+  const showDelete = (t) => {
+    box.innerHTML = `<h2 id="us-title">Xóa tài khoản</h2>
+      <p>Xóa vĩnh viễn tài khoản <b>${esc(t.username)}</b> (${esc(t.full_name)}, ${esc(t.role_label)})?</p>
+      <div class="msg warn">Không hoàn tác được. Người này bị đăng xuất ngay và không đăng nhập được nữa.
+        Số liệu và nhật ký họ đã nhập vẫn giữ nguyên, ghi theo tên đăng nhập <b>${esc(t.username)}</b>.
+        Nếu chỉ muốn tạm ngừng, hãy dùng Khóa.</div>
+      <div id="us-msg"></div>
+      <div style="margin-bottom:12px"><label for="dl-admin">Mật khẩu của bạn (để xác nhận)</label><input id="dl-admin" type="password" autocomplete="current-password"></div>
+      <div class="actions" style="justify-content:flex-end">
+        <button class="ghost" id="us-back">Quay lại</button>
+        <button id="us-save">Xóa tài khoản</button>
+      </div>`;
+    const msg = (m) => { document.getElementById("us-msg").innerHTML = `<div class="msg err">${esc(m)}</div>`; };
+    const save = async () => {
+      const adminPw = document.getElementById("dl-admin").value;
+      if (!adminPw) return msg("Nhập mật khẩu của bạn để xác nhận");
+      const btn = document.getElementById("us-save");
+      btn.disabled = true;
+      try {
+        await api("POST", `/api/users/${t.id}/delete`, { admin_password: adminPw });
+        await showList(`Đã xóa tài khoản ${t.username}.`);
+      } catch (e) { btn.disabled = false; msg(e.message); }
+    };
+    document.getElementById("us-back").onclick = () => showList();
+    document.getElementById("us-save").onclick = save;
+    ov.onkeydown = (e) => { if (e.key === "Escape") close(); else if (e.key === "Enter") save(); };
+    document.getElementById("dl-admin").focus();
   };
 
   const showEdit = (t) => {
@@ -213,7 +246,7 @@ async function openUsersDialog() {
   };
 
   const ACC_ACT = { DOI_MAT_KHAU: "Tự đổi mật khẩu", DAT_LAI_MAT_KHAU: "Quản trị đặt lại mật khẩu",
-    TAO_TAI_KHOAN: "Tạo tài khoản", SUA_TAI_KHOAN: "Sửa tài khoản", KHOA_TAI_KHOAN: "Khóa tài khoản", MO_KHOA_TAI_KHOAN: "Mở khóa tài khoản" };
+    TAO_TAI_KHOAN: "Tạo tài khoản", SUA_TAI_KHOAN: "Sửa tài khoản", KHOA_TAI_KHOAN: "Khóa tài khoản", MO_KHOA_TAI_KHOAN: "Mở khóa tài khoản", XOA_TAI_KHOAN: "Xóa tài khoản" };
   const showLogs = async () => {
     box.innerHTML = `<h2 id="us-title">Nhật ký tài khoản</h2><p class="muted">Đang tải…</p>`;
     let body;
@@ -221,7 +254,7 @@ async function openUsersDialog() {
       const logs = (await api("GET", "/api/users/logs")).logs;
       body = logs.length
         ? `<div class="tbl-wrap"><table class="g"><thead><tr><th>Thời điểm</th><th>Người thực hiện</th><th>Thao tác</th><th>Tài khoản</th><th>Chi tiết</th></tr></thead><tbody>
-          ${logs.map((l) => `<tr><td>${esc(l.ts)}</td><td>${esc(l.username)}</td><td>${esc(ACC_ACT[l.action] || l.action)}</td><td>${esc(l.target || "")}</td><td>${esc(["TAO_TAI_KHOAN", "SUA_TAI_KHOAN"].includes(l.action) ? l.note || "" : "")}</td></tr>`).join("")}
+          ${logs.map((l) => `<tr><td>${esc(l.ts)}</td><td>${esc(l.username)}</td><td>${esc(ACC_ACT[l.action] || l.action)}</td><td>${esc(l.target || "")}</td><td>${esc(["TAO_TAI_KHOAN", "SUA_TAI_KHOAN", "XOA_TAI_KHOAN"].includes(l.action) ? l.note || "" : "")}</td></tr>`).join("")}
           </tbody></table></div><p class="muted" style="font-size:12px">Hiện tối đa 200 dòng gần nhất. Nhật ký không lưu mật khẩu.</p>`
         : `<p class="muted">Chưa có thao tác nào về tài khoản.</p>`;
     } catch (e) { body = `<div class="msg err">${esc(e.message)}</div>`; }

@@ -465,6 +465,20 @@ class Handler(BaseHTTPRequestHandler):
                     _db().exec("UPDATE users SET full_name=?, role=? WHERE id=?", (full_name, role, target["id"]))
                     _db().add_account_log(u["username"], "SUA_TAI_KHOAN", target["username"], "; ".join(changes))
                 return {"ok": True, "changed": bool(changes)}
+            if len(parts) == 3 and parts[1].isdigit() and parts[2] == "delete" and method == "POST":
+                body = self._body_json()
+                target = _db().one("SELECT * FROM users WHERE id=?", (int(parts[1]),))
+                if not target:
+                    raise ApiError(404, "Không tìm thấy người dùng")
+                if target["id"] == u["id"]:
+                    raise ApiError(400, "Không thể xóa tài khoản của chính bạn")
+                if not _db().check_login(u["username"], body.get("admin_password") or ""):
+                    raise ApiError(400, "Mật khẩu quản trị không đúng")
+                _db().exec("DELETE FROM sessions WHERE user_id=?", (target["id"],))
+                _db().exec("DELETE FROM users WHERE id=?", (target["id"],))
+                _db().add_account_log(u["username"], "XOA_TAI_KHOAN", target["username"],
+                                      f"{target['full_name']} · {S.ROLES.get(target['role'], target['role'])}")
+                return {"ok": True}
             if parts == ["users", "logs"] and method == "GET":
                 return {"logs": _db().account_logs()}
             if len(parts) == 3 and parts[1].isdigit() and parts[2] == "password" and method == "POST":
