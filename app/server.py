@@ -309,6 +309,11 @@ class Handler(BaseHTTPRequestHandler):
             parsed = urlparse(self.path)
             path = unquote(parsed.path)
             qs = parse_qs(parsed.query)
+            # Trên Vercel mọi request được rewrite về /api/index?__route=<đường dẫn gốc>
+            if "__route" in qs:
+                path = qs.pop("__route")[0] or "/"
+                if not path.startswith("/"):
+                    path = "/" + path
             if not path.startswith("/api/"):
                 return self._static(path)
             parts = [p for p in path.split("/") if p][1:]  # bỏ 'api'
