@@ -103,18 +103,70 @@ async function openUsersDialog() {
       ${okMsg ? `<div class="msg ok">${esc(okMsg)}</div>` : ""}
       <div class="tbl-wrap"><table class="g"><thead><tr><th>Tài khoản</th><th>Họ tên</th><th>Vai trò</th><th></th></tr></thead><tbody>
       ${users.map((x) => `<tr><td>${esc(x.username)}${x.active ? "" : ` <span class="muted">(đã khóa)</span>`}</td><td>${esc(x.full_name)}</td><td>${esc(x.role_label)}</td>
-        <td>${x.username === S.me.username ? `<span class="muted">Tài khoản của bạn</span>` : `<button class="ghost sm" data-uid="${x.id}">Đặt lại mật khẩu</button>`}</td></tr>`).join("")}
+        <td>${x.username === S.me.username ? `<span class="muted">Tài khoản của bạn</span>` : `<button class="ghost sm" data-uid="${x.id}">Đặt lại mật khẩu</button>
+          <button class="ghost sm" data-lock="${x.id}">${x.active ? "Khóa" : "Mở khóa"}</button>`}</td></tr>`).join("")}
       </tbody></table></div>
       <div class="actions" style="justify-content:space-between;margin-top:12px">
-        <button class="ghost" id="us-logs">Nhật ký tài khoản</button><button id="us-close">Đóng</button></div>`;
+        <span><button class="ghost" id="us-add">+ Tạo tài khoản</button>
+        <button class="ghost" id="us-logs">Nhật ký tài khoản</button></span><button id="us-close">Đóng</button></div>`;
     document.getElementById("us-close").onclick = close;
     document.getElementById("us-logs").onclick = showLogs;
+    document.getElementById("us-add").onclick = showCreate;
+    box.querySelectorAll("button[data-lock]").forEach((b) => {
+      b.onclick = async () => {
+        const t = users.find((x) => String(x.id) === b.dataset.lock);
+        if (t.active && !confirm(`Khóa tài khoản ${t.username}? Người này sẽ bị đăng xuất và không đăng nhập được cho đến khi mở khóa.`)) return;
+        b.disabled = true;
+        try {
+          await api("POST", `/api/users/${t.id}/active`, { active: !t.active });
+          await showList(t.active ? `Đã khóa tài khoản ${t.username}.` : `Đã mở khóa tài khoản ${t.username}.`);
+        } catch (e) { b.disabled = false; alert(e.message); }
+      };
+    });
     box.querySelectorAll("button[data-uid]").forEach((b) => {
       b.onclick = () => showReset(users.find((x) => String(x.id) === b.dataset.uid));
     });
   };
 
-  const ACC_ACT = { DOI_MAT_KHAU: "Tự đổi mật khẩu", DAT_LAI_MAT_KHAU: "Quản trị đặt lại mật khẩu" };
+  const showCreate = () => {
+    box.innerHTML = `<h2 id="us-title">Tạo tài khoản</h2>
+      <div id="us-msg"></div>
+      <div style="margin-bottom:10px"><label for="nu-user">Tên đăng nhập (chữ thường không dấu, số, 3-32 ký tự)</label><input id="nu-user" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+      <div style="margin-bottom:10px"><label for="nu-name">Họ tên</label><input id="nu-name" autocomplete="off"></div>
+      <div style="margin-bottom:10px"><label for="nu-role">Vai trò</label><select id="nu-role"><option value="">-- chọn vai trò --</option>
+        ${Object.entries(S.meta.roles).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("")}</select></div>
+      <div style="margin-bottom:10px"><label for="nu-pass">Mật khẩu ban đầu (ít nhất 8 ký tự)</label><input id="nu-pass" type="password" autocomplete="new-password"></div>
+      <div style="margin-bottom:10px"><label for="nu-pass2">Nhập lại mật khẩu ban đầu</label><input id="nu-pass2" type="password" autocomplete="new-password"></div>
+      <div style="margin-bottom:12px"><label for="nu-admin">Mật khẩu của bạn (để xác nhận)</label><input id="nu-admin" type="password" autocomplete="current-password"></div>
+      <div class="actions" style="justify-content:flex-end">
+        <button class="ghost" id="us-back">Quay lại</button>
+        <button id="us-save">Tạo tài khoản</button>
+      </div>`;
+    const val = (id) => document.getElementById(id).value;
+    const msg = (m) => { document.getElementById("us-msg").innerHTML = `<div class="msg err">${esc(m)}</div>`; box.scrollTop = 0; };
+    const save = async () => {
+      const username = val("nu-user").trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9_.]{2,31}$/.test(username)) return msg("Tên đăng nhập gồm 3-32 ký tự: chữ thường không dấu, số, dấu chấm hoặc gạch dưới");
+      if (!val("nu-name").trim()) return msg("Nhập họ tên");
+      if (!val("nu-role")) return msg("Chọn vai trò");
+      if (val("nu-pass").length < 8) return msg("Mật khẩu phải có ít nhất 8 ký tự");
+      if (val("nu-pass") !== val("nu-pass2")) return msg("Hai lần nhập mật khẩu không khớp");
+      if (!val("nu-admin")) return msg("Nhập mật khẩu của bạn để xác nhận");
+      const btn = document.getElementById("us-save");
+      btn.disabled = true;
+      try {
+        await api("POST", "/api/users", { username, full_name: val("nu-name").trim(), role: val("nu-role"), password: val("nu-pass"), admin_password: val("nu-admin") });
+        await showList(`Đã tạo tài khoản ${username}. Hãy báo mật khẩu ban đầu cho người dùng và nhắc họ tự đổi lại.`);
+      } catch (e) { btn.disabled = false; msg(e.message); }
+    };
+    document.getElementById("us-back").onclick = () => showList();
+    document.getElementById("us-save").onclick = save;
+    ov.onkeydown = (e) => { if (e.key === "Escape") close(); else if (e.key === "Enter" && e.target.tagName !== "SELECT") save(); };
+    document.getElementById("nu-user").focus();
+  };
+
+  const ACC_ACT = { DOI_MAT_KHAU: "Tự đổi mật khẩu", DAT_LAI_MAT_KHAU: "Quản trị đặt lại mật khẩu",
+    TAO_TAI_KHOAN: "Tạo tài khoản", KHOA_TAI_KHOAN: "Khóa tài khoản", MO_KHOA_TAI_KHOAN: "Mở khóa tài khoản" };
   const showLogs = async () => {
     box.innerHTML = `<h2 id="us-title">Nhật ký tài khoản</h2><p class="muted">Đang tải…</p>`;
     let body;
@@ -124,7 +176,7 @@ async function openUsersDialog() {
         ? `<div class="tbl-wrap"><table class="g"><thead><tr><th>Thời điểm</th><th>Người thực hiện</th><th>Thao tác</th><th>Tài khoản</th></tr></thead><tbody>
           ${logs.map((l) => `<tr><td>${esc(l.ts)}</td><td>${esc(l.username)}</td><td>${esc(ACC_ACT[l.action] || l.action)}</td><td>${esc(l.target || "")}</td></tr>`).join("")}
           </tbody></table></div><p class="muted" style="font-size:12px">Hiện tối đa 200 dòng gần nhất. Nhật ký không lưu mật khẩu.</p>`
-        : `<p class="muted">Chưa có lần đổi hoặc đặt lại mật khẩu nào.</p>`;
+        : `<p class="muted">Chưa có thao tác nào về tài khoản.</p>`;
     } catch (e) { body = `<div class="msg err">${esc(e.message)}</div>`; }
     box.innerHTML = `<h2 id="us-title">Nhật ký tài khoản</h2>${body}
       <div class="actions" style="justify-content:space-between;margin-top:12px">

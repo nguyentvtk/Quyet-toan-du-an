@@ -405,6 +405,42 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["users"] and method == "GET":
                 rows = _db().q("SELECT id, username, full_name, role, active FROM users ORDER BY id")
                 return {"users": [{**r, "role_label": S.ROLES.get(r["role"], r["role"])} for r in rows]}
+            if parts == ["users"] and method == "POST":
+                body = self._body_json()
+                username = (body.get("username") or "").strip().lower()
+                full_name = (body.get("full_name") or "").strip()
+                role, new = body.get("role") or "", body.get("password") or ""
+                if not re.fullmatch(r"[a-z0-9][a-z0-9_.]{2,31}", username):
+                    raise ApiError(400, "Tên đăng nhập gồm 3-32 ký tự: chữ thường không dấu, số, dấu chấm hoặc gạch dưới")
+                if not full_name or len(full_name) > 100:
+                    raise ApiError(400, "Nhập họ tên (tối đa 100 ký tự)")
+                if role not in S.ROLES:
+                    raise ApiError(400, "Vai trò không hợp lệ")
+                if len(new) < 8:
+                    raise ApiError(400, "Mật khẩu phải có ít nhất 8 ký tự")
+                if new == DEFAULT_PASSWORD:
+                    raise ApiError(400, "Không dùng mật khẩu mẫu")
+                if not _db().check_login(u["username"], body.get("admin_password") or ""):
+                    raise ApiError(400, "Mật khẩu quản trị không đúng")
+                if _db().one("SELECT id FROM users WHERE username=?", (username,)):
+                    raise ApiError(400, "Tên đăng nhập đã tồn tại")
+                _db().create_user(username, full_name, role, new)
+                _db().add_account_log(u["username"], "TAO_TAI_KHOAN", username, S.ROLES[role])
+                return {"ok": True}
+            if len(parts) == 3 and parts[1].isdigit() and parts[2] == "active" and method == "POST":
+                active = 1 if self._body_json().get("active") else 0
+                target = _db().one("SELECT * FROM users WHERE id=?", (int(parts[1]),))
+                if not target:
+                    raise ApiError(404, "Không tìm thấy người dùng")
+                if target["id"] == u["id"]:
+                    raise ApiError(400, "Không thể khóa tài khoản của chính bạn")
+                if int(target["active"]) != active:
+                    _db().exec("UPDATE users SET active=? WHERE id=?", (active, target["id"]))
+                    if not active:
+                        _db().exec("DELETE FROM sessions WHERE user_id=?", (target["id"],))
+                    _db().add_account_log(u["username"], "MO_KHOA_TAI_KHOAN" if active else "KHOA_TAI_KHOAN",
+                                          target["username"])
+                return {"ok": True}
             if parts == ["users", "logs"] and method == "GET":
                 return {"logs": _db().account_logs()}
             if len(parts) == 3 and parts[1].isdigit() and parts[2] == "password" and method == "POST":
