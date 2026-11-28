@@ -71,3 +71,9 @@ td.num input { text-align: right; }
   main { padding: 10px; }
   .row { grid-template-columns: 1fr; }
 }
+
+/* hộp thoại đổi mật khẩu */
+.overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+.dialog { width: 100%; max-width: 380px; margin: 0; }
+.dialog h2 { margin-top: 0; }
+@media print { .overlay { display: none; } }

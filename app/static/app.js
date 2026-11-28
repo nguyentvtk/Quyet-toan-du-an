@@ -56,7 +56,7 @@ function renderLogin(message) {
       <div style="margin-bottom:10px"><label>Tên đăng nhập</label><input id="lg-user" autocomplete="username"></div>
       <div style="margin-bottom:12px"><label>Mật khẩu</label><input id="lg-pass" type="password" autocomplete="current-password"></div>
       <button id="lg-btn" style="width:100%">Đăng nhập</button>
-      <p class="muted" style="font-size:12px;margin-top:10px">Tài khoản do quản trị cấp. Đổi mật khẩu mặc định sau khi triển khai.</p>
+      <p class="muted" style="font-size:12px;margin-top:10px">Tài khoản do quản trị cấp. Sau khi đăng nhập, bấm "Đổi mật khẩu" để đặt mật khẩu riêng.</p>
     </div>`;
   const go = async () => {
     try {
@@ -77,13 +77,62 @@ async function logout(silent) {
   renderLogin(silent ? "Phiên đăng nhập đã hết hạn" : "");
 }
 
+function openPasswordDialog() {
+  if (document.getElementById("pw-overlay")) return;
+  const ov = document.createElement("div");
+  ov.id = "pw-overlay";
+  ov.className = "overlay";
+  ov.innerHTML = `
+    <div class="card dialog" role="dialog" aria-modal="true" aria-labelledby="pw-title">
+      <h2 id="pw-title">Đổi mật khẩu</h2>
+      <div id="pw-msg"></div>
+      <div style="margin-bottom:10px"><label for="pw-old">Mật khẩu hiện tại</label><input id="pw-old" type="password" autocomplete="current-password"></div>
+      <div style="margin-bottom:10px"><label for="pw-new">Mật khẩu mới (ít nhất 8 ký tự)</label><input id="pw-new" type="password" autocomplete="new-password"></div>
+      <div style="margin-bottom:12px"><label for="pw-new2">Nhập lại mật khẩu mới</label><input id="pw-new2" type="password" autocomplete="new-password"></div>
+      <div class="actions" style="justify-content:flex-end">
+        <button class="ghost" id="pw-cancel">Hủy</button>
+        <button id="pw-save">Lưu mật khẩu</button>
+      </div>
+    </div>`;
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  const msg = (t) => { document.getElementById("pw-msg").innerHTML = `<div class="msg err">${esc(t)}</div>`; };
+  const save = async () => {
+    const old = document.getElementById("pw-old").value;
+    const nw = document.getElementById("pw-new").value;
+    if (!old) return msg("Nhập mật khẩu hiện tại");
+    if (nw.length < 8) return msg("Mật khẩu mới phải có ít nhất 8 ký tự");
+    if (nw !== document.getElementById("pw-new2").value) return msg("Hai lần nhập mật khẩu mới không khớp");
+    const btn = document.getElementById("pw-save");
+    btn.disabled = true;
+    try {
+      await api("POST", "/api/password", { old, new: nw });
+      ov.querySelector(".dialog").innerHTML = `
+        <h2 id="pw-title">Đổi mật khẩu</h2>
+        <div class="msg ok">Đã đổi mật khẩu. Các phiên đăng nhập khác của bạn đã bị đăng xuất.</div>
+        <div class="actions" style="justify-content:flex-end"><button id="pw-done">Đóng</button></div>`;
+      const done = document.getElementById("pw-done");
+      done.onclick = close;
+      ov.onkeydown = (e) => { if (e.key === "Escape" || e.key === "Enter") close(); };
+      done.focus();
+    } catch (e) { btn.disabled = false; msg(e.message); }
+  };
+  document.getElementById("pw-cancel").onclick = close;
+  document.getElementById("pw-save").onclick = save;
+  ov.onclick = (e) => { if (e.target === ov) close(); };
+  ov.onkeydown = (e) => { if (e.key === "Escape") close(); else if (e.key === "Enter") save(); };
+  document.getElementById("pw-old").focus();
+}
+
 async function start() {
   S.meta = await api("GET", "/api/meta");
   const me = await api("GET", "/api/me");
   S.me = me.user;
   $user.innerHTML = `<span>${esc(S.me.full_name)} · <b>${esc(S.me.role_label)}</b></span>
+    <button class="ghost sm" id="btn-pass">Đổi mật khẩu</button>
     <button class="ghost sm" id="btn-logout">Thoát</button>`;
   document.getElementById("btn-logout").onclick = () => logout(false);
+  document.getElementById("btn-pass").onclick = openPasswordDialog;
   await loadProjects();
   renderShell();
 }

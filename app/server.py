@@ -383,6 +383,21 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["me"] and method == "GET":
             return {"user": _user_out(u)}
 
+        if parts == ["password"] and method == "POST":
+            body = self._body_json()
+            old, new = body.get("old") or "", body.get("new") or ""
+            if not _db().check_login(u["username"], old):
+                raise ApiError(400, "Mật khẩu hiện tại không đúng")
+            if len(new) < 8:
+                raise ApiError(400, "Mật khẩu mới phải có ít nhất 8 ký tự")
+            if new == old:
+                raise ApiError(400, "Mật khẩu mới phải khác mật khẩu hiện tại")
+            if new == DEFAULT_PASSWORD:
+                raise ApiError(400, "Không dùng mật khẩu mẫu")
+            auth = self.headers.get("Authorization", "")
+            _db().set_password(u["id"], new, auth[7:] if auth.startswith("Bearer ") else "")
+            return {"ok": True}
+
         if parts == ["projects"] and method == "GET":
             out = []
             for p in _db().q("SELECT * FROM projects ORDER BY id"):

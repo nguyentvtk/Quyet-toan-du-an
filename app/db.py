@@ -107,6 +107,12 @@ class BaseDB:
             return None
         return u
 
+    def set_password(self, user_id, password, keep_token=None):
+        """Đổi mật khẩu và hủy các phiên đăng nhập khác của người dùng."""
+        salt, h = hash_password(password)
+        self.exec("UPDATE users SET pw_salt=?, pw_hash=? WHERE id=?", (salt, h, user_id))
+        self.exec("DELETE FROM sessions WHERE user_id=? AND token<>?", (user_id, keep_token or ""))
+
     def new_session(self, user_id, hours=12):
         token = secrets.token_urlsafe(32)
         self.exec("INSERT INTO sessions(token, user_id, expires_at) VALUES(?,?,?)",
