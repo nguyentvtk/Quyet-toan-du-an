@@ -51,6 +51,7 @@ DEFAULT_USERS = [
     ("lanhdao", "Lãnh đạo ký", "lanh_dao"),
 ]
 DEFAULT_PASSWORD = "Hsqt@2026"
+ACCOUNT_LOG_EXPORT_MAX = 5000   # số dòng nhật ký tài khoản tối đa trong một file Excel
 FAILED_LOGIN_LOG_CAP = 30   # số dòng "đăng nhập thất bại" tối đa ghi trong 10 phút
 
 
@@ -496,6 +497,18 @@ class Handler(BaseHTTPRequestHandler):
                 _db().add_account_log(u["username"], "XOA_TAI_KHOAN", target["username"],
                                       f"{target['full_name']} · {S.ROLES.get(target['role'], target['role'])}")
                 return {"ok": True}
+            if parts == ["users", "logs", "export"] and method == "GET":
+                from .excel import build_account_log_workbook, ACCOUNT_LOG_KINDS
+                kind = (qs.get("kind") or [None])[0]
+                kind = kind if kind in ("login", "manage") else None
+                logs = _db().account_logs(limit=ACCOUNT_LOG_EXPORT_MAX, kind=kind)
+                stamp = now_str()
+                data = build_account_log_workbook(logs, kind, u["username"], stamp)
+                _db().add_account_log(u["username"], "XUAT_NHAT_KY", None,
+                                      f"{ACCOUNT_LOG_KINDS[kind]} · {len(logs)} dòng")
+                fname = f"NhatKyTaiKhoan_{kind or 'tat_ca'}_{stamp[:10]}.xlsx"
+                return ("__raw__", 200, data,
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fname)
             if parts == ["users", "logs"] and method == "GET":
                 return {"logs": _db().account_logs(kind=(qs.get("kind") or [None])[0])}
             if len(parts) == 3 and parts[1].isdigit() and parts[2] == "password" and method == "POST":

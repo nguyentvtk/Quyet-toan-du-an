@@ -442,3 +442,51 @@ def build_workbook(project, forms, calc, codes):
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------- nhật ký tài khoản
+
+ACCOUNT_ACTIONS = {
+    "DOI_MAT_KHAU": "Tự đổi mật khẩu", "DAT_LAI_MAT_KHAU": "Quản trị đặt lại mật khẩu",
+    "TAO_TAI_KHOAN": "Tạo tài khoản", "SUA_TAI_KHOAN": "Sửa tài khoản",
+    "KHOA_TAI_KHOAN": "Khóa tài khoản", "MO_KHOA_TAI_KHOAN": "Mở khóa tài khoản",
+    "XOA_TAI_KHOAN": "Xóa tài khoản", "XUAT_NHAT_KY": "Xuất nhật ký ra Excel",
+    "DANG_NHAP": "Đăng nhập", "DANG_NHAP_THAT_BAI": "Đăng nhập thất bại", "DANG_XUAT": "Đăng xuất",
+}
+ACCOUNT_LOG_KINDS = {"login": "Đăng nhập", "manage": "Quản lý tài khoản", None: "Tất cả"}
+
+
+def build_account_log_workbook(logs, kind, exported_by, exported_at):
+    """Trả về bytes file .xlsx chứa nhật ký tài khoản (logs: mới nhất trước)."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Nhật ký tài khoản"
+    heads = [("STT", 6), ("Thời điểm", 20), ("Người thực hiện", 22), ("Thao tác", 28),
+             ("Tài khoản", 22), ("Chi tiết", 60)]
+    ws.cell(1, 1, "NHẬT KÝ TÀI KHOẢN").font = Font(bold=True, size=14)
+    ws.cell(2, 1, f"Phạm vi: {ACCOUNT_LOG_KINDS.get(kind, 'Tất cả')} · Số dòng: {len(logs)} · "
+                  f"Xuất lúc {exported_at} (giờ Việt Nam) bởi {exported_by}")
+    thin = Side(style="thin", color="999999")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    for j, (label, width) in enumerate(heads, 1):
+        c = ws.cell(4, j, label)
+        c.font = Font(bold=True)
+        c.fill = PatternFill("solid", fgColor="DDE3F0")
+        c.border = border
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        ws.column_dimensions[get_column_letter(j)].width = width
+    for i, lg in enumerate(logs, 1):
+        row = [i, lg.get("ts"), lg.get("username"), ACCOUNT_ACTIONS.get(lg.get("action"), lg.get("action")),
+               lg.get("target"), lg.get("note")]
+        for j, v in enumerate(row, 1):
+            c = ws.cell(4 + i, j, v if j == 1 else ("" if v is None else str(v)))
+            if j > 1:
+                c.data_type = "s"   # luôn là văn bản: tên đăng nhập do người ngoài gõ không được thành công thức
+            c.border = border
+            c.alignment = Alignment(vertical="top", wrap_text=True)
+    ws.freeze_panes = "A5"
+    if logs:
+        ws.auto_filter.ref = f"A4:F{4 + len(logs)}"
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

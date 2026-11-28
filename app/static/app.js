@@ -246,10 +246,10 @@ async function openUsersDialog() {
   };
 
   const ACC_ACT = { DOI_MAT_KHAU: "Tự đổi mật khẩu", DAT_LAI_MAT_KHAU: "Quản trị đặt lại mật khẩu",
-    TAO_TAI_KHOAN: "Tạo tài khoản", SUA_TAI_KHOAN: "Sửa tài khoản", KHOA_TAI_KHOAN: "Khóa tài khoản", MO_KHOA_TAI_KHOAN: "Mở khóa tài khoản", XOA_TAI_KHOAN: "Xóa tài khoản",
+    TAO_TAI_KHOAN: "Tạo tài khoản", SUA_TAI_KHOAN: "Sửa tài khoản", KHOA_TAI_KHOAN: "Khóa tài khoản", MO_KHOA_TAI_KHOAN: "Mở khóa tài khoản", XOA_TAI_KHOAN: "Xóa tài khoản", XUAT_NHAT_KY: "Xuất nhật ký ra Excel",
     DANG_NHAP: "Đăng nhập", DANG_NHAP_THAT_BAI: "Đăng nhập thất bại", DANG_XUAT: "Đăng xuất" };
   const LOG_KINDS = [["manage", "Quản lý tài khoản"], ["login", "Đăng nhập"], ["", "Tất cả"]];
-  const NOTE_ACTS = ["TAO_TAI_KHOAN", "SUA_TAI_KHOAN", "XOA_TAI_KHOAN", "DANG_NHAP", "DANG_NHAP_THAT_BAI", "DANG_XUAT"];
+  const NOTE_ACTS = ["TAO_TAI_KHOAN", "SUA_TAI_KHOAN", "XOA_TAI_KHOAN", "XUAT_NHAT_KY", "DANG_NHAP", "DANG_NHAP_THAT_BAI", "DANG_XUAT"];
   const showLogs = async (kind = "manage") => {
     const tabs = `<div class="actions" style="margin-bottom:10px">${LOG_KINDS.map(([k, label]) =>
       `<button class="${k === kind ? "" : "ghost"} sm" data-kind="${k}" aria-pressed="${k === kind}">${label}</button>`).join("")}</div>`;
@@ -265,7 +265,21 @@ async function openUsersDialog() {
     } catch (e) { body = `<div class="msg err">${esc(e.message)}</div>`; }
     box.innerHTML = `<h2 id="us-title">Nhật ký tài khoản</h2>${tabs}${body}
       <div class="actions" style="justify-content:space-between;margin-top:12px">
-        <button class="ghost" id="us-back">Quay lại</button><button id="us-close">Đóng</button></div>`;
+        <span><button class="ghost" id="us-back">Quay lại</button>
+        <button class="ghost" id="us-xlsx">Tải Excel</button></span><button id="us-close">Đóng</button></div>`;
+    document.getElementById("us-xlsx").onclick = async (ev) => {
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      try {
+        const blob = await api("GET", "/api/users/logs/export" + (kind ? "?kind=" + kind : ""), undefined, { blob: true });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `NhatKyTaiKhoan_${kind || "tat_ca"}_${new Date().toLocaleDateString("sv-SE")}.xlsx`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      } catch (e) { alert(e.message); }
+      btn.disabled = false;
+    };
     box.querySelectorAll("button[data-kind]").forEach((b) => { b.onclick = () => showLogs(b.dataset.kind); });
     document.getElementById("us-back").onclick = () => showList();
     document.getElementById("us-close").onclick = close;
