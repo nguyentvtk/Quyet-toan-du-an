@@ -77,6 +77,75 @@ async function logout(silent) {
   renderLogin(silent ? "Phiên đăng nhập đã hết hạn" : "");
 }
 
+async function openUsersDialog() {
+  if (document.getElementById("us-overlay")) return;
+  const ov = document.createElement("div");
+  ov.id = "us-overlay";
+  ov.className = "overlay";
+  ov.innerHTML = `<div class="card dialog wide" role="dialog" aria-modal="true" aria-labelledby="us-title"></div>`;
+  document.body.appendChild(ov);
+  const box = ov.firstElementChild;
+  const close = () => ov.remove();
+  ov.onclick = (e) => { if (e.target === ov) close(); };
+
+  const showList = async (okMsg) => {
+    ov.onkeydown = (e) => { if (e.key === "Escape") close(); };
+    box.innerHTML = `<h2 id="us-title">Người dùng</h2><p class="muted">Đang tải…</p>`;
+    let users;
+    try { users = (await api("GET", "/api/users")).users; }
+    catch (e) {
+      box.innerHTML = `<h2 id="us-title">Người dùng</h2><div class="msg err">${esc(e.message)}</div>
+        <div class="actions" style="justify-content:flex-end"><button id="us-close">Đóng</button></div>`;
+      document.getElementById("us-close").onclick = close;
+      return;
+    }
+    box.innerHTML = `<h2 id="us-title">Người dùng</h2>
+      ${okMsg ? `<div class="msg ok">${esc(okMsg)}</div>` : ""}
+      <div class="tbl-wrap"><table class="g"><thead><tr><th>Tài khoản</th><th>Họ tên</th><th>Vai trò</th><th></th></tr></thead><tbody>
+      ${users.map((x) => `<tr><td>${esc(x.username)}${x.active ? "" : ` <span class="muted">(đã khóa)</span>`}</td><td>${esc(x.full_name)}</td><td>${esc(x.role_label)}</td>
+        <td>${x.username === S.me.username ? `<span class="muted">Tài khoản của bạn</span>` : `<button class="ghost sm" data-uid="${x.id}">Đặt lại mật khẩu</button>`}</td></tr>`).join("")}
+      </tbody></table></div>
+      <div class="actions" style="justify-content:flex-end;margin-top:12px"><button id="us-close">Đóng</button></div>`;
+    document.getElementById("us-close").onclick = close;
+    box.querySelectorAll("button[data-uid]").forEach((b) => {
+      b.onclick = () => showReset(users.find((x) => String(x.id) === b.dataset.uid));
+    });
+  };
+
+  const showReset = (t) => {
+    box.innerHTML = `<h2 id="us-title">Đặt lại mật khẩu</h2>
+      <p>Tài khoản <b>${esc(t.username)}</b> (${esc(t.full_name)}, ${esc(t.role_label)}). Người này sẽ bị đăng xuất khỏi mọi thiết bị.</p>
+      <div id="us-msg"></div>
+      <div style="margin-bottom:10px"><label for="us-new">Mật khẩu mới (ít nhất 8 ký tự)</label><input id="us-new" type="password" autocomplete="new-password"></div>
+      <div style="margin-bottom:10px"><label for="us-new2">Nhập lại mật khẩu mới</label><input id="us-new2" type="password" autocomplete="new-password"></div>
+      <div style="margin-bottom:12px"><label for="us-admin">Mật khẩu của bạn (để xác nhận)</label><input id="us-admin" type="password" autocomplete="current-password"></div>
+      <div class="actions" style="justify-content:flex-end">
+        <button class="ghost" id="us-back">Quay lại</button>
+        <button id="us-save">Đặt lại mật khẩu</button>
+      </div>`;
+    const msg = (m) => { document.getElementById("us-msg").innerHTML = `<div class="msg err">${esc(m)}</div>`; };
+    const save = async () => {
+      const nw = document.getElementById("us-new").value;
+      const adminPw = document.getElementById("us-admin").value;
+      if (nw.length < 8) return msg("Mật khẩu mới phải có ít nhất 8 ký tự");
+      if (nw !== document.getElementById("us-new2").value) return msg("Hai lần nhập mật khẩu mới không khớp");
+      if (!adminPw) return msg("Nhập mật khẩu của bạn để xác nhận");
+      const btn = document.getElementById("us-save");
+      btn.disabled = true;
+      try {
+        await api("POST", `/api/users/${t.id}/password`, { new: nw, admin_password: adminPw });
+        await showList(`Đã đặt lại mật khẩu cho ${t.username}. Hãy báo mật khẩu mới cho người dùng và nhắc họ tự đổi lại.`);
+      } catch (e) { btn.disabled = false; msg(e.message); }
+    };
+    document.getElementById("us-back").onclick = () => showList();
+    document.getElementById("us-save").onclick = save;
+    ov.onkeydown = (e) => { if (e.key === "Escape") close(); else if (e.key === "Enter") save(); };
+    document.getElementById("us-new").focus();
+  };
+
+  await showList();
+}
+
 function openPasswordDialog() {
   if (document.getElementById("pw-overlay")) return;
   const ov = document.createElement("div");
@@ -129,10 +198,13 @@ async function start() {
   const me = await api("GET", "/api/me");
   S.me = me.user;
   $user.innerHTML = `<span>${esc(S.me.full_name)} · <b>${esc(S.me.role_label)}</b></span>
+    ${S.me.role === "admin" ? `<button class="ghost sm" id="btn-users">Người dùng</button>` : ""}
     <button class="ghost sm" id="btn-pass">Đổi mật khẩu</button>
     <button class="ghost sm" id="btn-logout">Thoát</button>`;
   document.getElementById("btn-logout").onclick = () => logout(false);
   document.getElementById("btn-pass").onclick = openPasswordDialog;
+  const bu = document.getElementById("btn-users");
+  if (bu) bu.onclick = openUsersDialog;
   await loadProjects();
   renderShell();
 }

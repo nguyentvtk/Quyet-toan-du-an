@@ -77,3 +77,5 @@ td.num input { text-align: right; }
 .dialog { width: 100%; max-width: 380px; margin: 0; }
 .dialog h2 { margin-top: 0; }
 @media print { .overlay { display: none; } }
+.dialog.wide { max-width: 640px; max-height: calc(100vh - 32px); overflow: auto; }
+.dialog table.g button { white-space: nowrap; }

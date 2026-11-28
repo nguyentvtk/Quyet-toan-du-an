@@ -398,6 +398,30 @@ class Handler(BaseHTTPRequestHandler):
             _db().set_password(u["id"], new, auth[7:] if auth.startswith("Bearer ") else "")
             return {"ok": True}
 
+        if parts and parts[0] == "users":
+            if u["role"] != "admin":
+                raise ApiError(403, "Chỉ quản trị mới quản lý người dùng")
+            if parts == ["users"] and method == "GET":
+                rows = _db().q("SELECT id, username, full_name, role, active FROM users ORDER BY id")
+                return {"users": [{**r, "role_label": S.ROLES.get(r["role"], r["role"])} for r in rows]}
+            if len(parts) == 3 and parts[1].isdigit() and parts[2] == "password" and method == "POST":
+                body = self._body_json()
+                target = _db().one("SELECT * FROM users WHERE id=?", (int(parts[1]),))
+                if not target:
+                    raise ApiError(404, "Không tìm thấy người dùng")
+                if target["id"] == u["id"]:
+                    raise ApiError(400, "Dùng nút Đổi mật khẩu cho tài khoản của chính bạn")
+                if not _db().check_login(u["username"], body.get("admin_password") or ""):
+                    raise ApiError(400, "Mật khẩu quản trị không đúng")
+                new = body.get("new") or ""
+                if len(new) < 8:
+                    raise ApiError(400, "Mật khẩu mới phải có ít nhất 8 ký tự")
+                if new == DEFAULT_PASSWORD:
+                    raise ApiError(400, "Không dùng mật khẩu mẫu")
+                _db().set_password(target["id"], new)
+                return {"ok": True}
+            raise ApiError(404, "Không tìm thấy")
+
         if parts == ["projects"] and method == "GET":
             out = []
             for p in _db().q("SELECT * FROM projects ORDER BY id"):

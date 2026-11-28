@@ -30,7 +30,7 @@ Tài khoản mẫu (mật khẩu `Hsqt@2026` — **đổi trước khi dùng th�
 
 Thêm người dùng: `python3 -m app.server add-user <tên> <vai_trò> "<họ tên>" <mật_khẩu>`.
 
-Mỗi người tự đổi mật khẩu bằng nút **Đổi mật khẩu** ở góc trên (cần mật khẩu hiện tại, mật khẩu mới ít nhất 8 ký tự). Đổi xong, các phiên đăng nhập khác của tài khoản đó bị đăng xuất.
+Mỗi người tự đổi mật khẩu bằng nút **Đổi mật khẩu** ở góc trên (cần mật khẩu hiện tại, mật khẩu mới ít nhất 8 ký tự). Đổi xong, các phiên đăng nhập khác của tài khoản đó bị đăng xuất. Khi người dùng quên mật khẩu, `admin` bấm **Người dùng → Đặt lại mật khẩu** (phải nhập lại mật khẩu của chính admin để xác nhận); người được đặt lại bị đăng xuất khỏi mọi thiết bị.
 
 ## Quy trình
 
