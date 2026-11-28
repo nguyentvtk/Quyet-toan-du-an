@@ -1,11 +1,19 @@
-"""Lớp CSDL SQLite: người dùng, phiên đăng nhập, dự án, dữ liệu biểu mẫu, đính kèm, nhật ký."""
+"""Lớp CSDL: người dùng, phiên đăng nhập, dự án, dữ liệu biểu mẫu, đính kèm, nhật ký.
+
+Hai chế độ: SQLite (máy cục bộ) và Postgres trên Supabase qua HTTPS (khi có biến môi trường
+SUPABASE_URL, SUPABASE_ANON_KEY, APP_DB_KEY) — dùng cho môi trường serverless như Vercel."""
+import base64
 import hashlib
+import http.client
 import json
 import os
+import re
 import secrets
 import sqlite3
 import threading
 import time
+import uuid
+from urllib.parse import urlparse
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
@@ -76,29 +84,13 @@ def hash_password(password, salt=None):
     return salt, h.hex()
 
 
-class DB:
-    def __init__(self, path):
-        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        self.conn = sqlite3.connect(path, check_same_thread=False)
-        self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA foreign_keys=ON")
-        self.conn.executescript(SCHEMA)
-        self.lock = threading.RLock()
-
-    # ---- helpers ----
-    def q(self, sql, args=()):
-        with self.lock:
-            return [dict(r) for r in self.conn.execute(sql, args).fetchall()]
+class BaseDB:
+    """Phần dùng chung; lớp con cài đặt q(), exec() và lưu file."""
+    remote = False
 
     def one(self, sql, args=()):
         rows = self.q(sql, args)
         return rows[0] if rows else None
-
-    def exec(self, sql, args=()):
-        with self.lock:
-            cur = self.conn.execute(sql, args)
-            self.conn.commit()
-            return cur.lastrowid
 
     # ---- users & sessions ----
     def create_user(self, username, full_name, role, password):
@@ -148,3 +140,141 @@ class DB:
                   "updated_at=excluded.updated_at, updated_by=excluded.updated_by",
                   (project_id, code, json.dumps(data, ensure_ascii=False), now_str(), username))
         self.exec("UPDATE projects SET updated_at=? WHERE id=?", (now_str(), project_id))
+
+
+class DB(BaseDB):
+    """SQLite + file đính kèm trên đĩa (chạy cục bộ)."""
+
+    def __init__(self, path, upload_dir=None):
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        self.conn = sqlite3.connect(path, check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys=ON")
+        self.conn.executescript(SCHEMA)
+        self.lock = threading.RLock()
+        self.upload_dir = upload_dir or os.path.join(os.path.dirname(os.path.abspath(path)), "uploads")
+
+    def q(self, sql, args=()):
+        with self.lock:
+            return [dict(r) for r in self.conn.execute(sql, args).fetchall()]
+
+    def exec(self, sql, args=()):
+        with self.lock:
+            cur = self.conn.execute(sql, args)
+            self.conn.commit()
+            return cur.lastrowid
+
+    def put_file(self, project_id, filename, data):
+        d = os.path.join(self.upload_dir, str(project_id))
+        os.makedirs(d, exist_ok=True)
+        stored = os.path.join(d, f"{uuid.uuid4().hex}_{filename}")
+        with open(stored, "wb") as fh:
+            fh.write(data)
+        return stored
+
+    def get_file(self, stored):
+        with open(stored, "rb") as fh:
+            return fh.read()
+
+    def del_file(self, stored):
+        try:
+            os.remove(stored)
+        except OSError:
+            pass
+
+
+def _lit(v):
+    """Chuyển giá trị Python thành hằng SQL an toàn (Postgres, standard_conforming_strings=on)."""
+    if v is None:
+        return "NULL"
+    if isinstance(v, bool):
+        return "1" if v else "0"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    return "'" + str(v).replace("\x00", "").replace("'", "''") + "'"
+
+
+_ID_TABLES = re.compile(r"^\s*INSERT\s+INTO\s+(users|projects|attachments|logs)\b", re.I)
+
+
+class RemoteDB(BaseDB):
+    """Postgres trên Supabase, gọi hàm public.qt_rpc qua HTTPS (xem supabase/schema.sql).
+    File đính kèm lưu trong bảng app.blobs (base64)."""
+    remote = True
+
+    def __init__(self, url, anon_key, app_key):
+        u = urlparse(url)
+        self.host = u.netloc
+        self.anon = anon_key
+        self.key = app_key
+        self.lock = threading.RLock()
+        self.conn = None
+
+    def _bind(self, sql, args):
+        parts = sql.split("?")
+        if len(parts) - 1 != len(args):
+            raise ValueError("Số tham số SQL không khớp")
+        out = [parts[0]]
+        for a, rest in zip(args, parts[1:]):
+            out.append(_lit(a))
+            out.append(rest)
+        return "".join(out)
+
+    def _call(self, mode, sql):
+        body = json.dumps({"p_key": self.key, "p_mode": mode, "p_sql": sql}).encode("utf-8")
+        headers = {"Content-Type": "application/json", "apikey": self.anon,
+                   "Authorization": "Bearer " + self.anon}
+        last = None
+        with self.lock:
+            for _ in range(2):  # thử lại 1 lần nếu kết nối giữ sẵn đã đóng
+                try:
+                    if self.conn is None:
+                        self.conn = http.client.HTTPSConnection(self.host, timeout=25)
+                    self.conn.request("POST", "/rest/v1/rpc/qt_rpc", body=body, headers=headers)
+                    resp = self.conn.getresponse()
+                    raw = resp.read()
+                    if resp.status >= 400:
+                        raise RuntimeError(f"CSDL trả lỗi {resp.status}: {raw[:300].decode('utf-8', 'replace')}")
+                    return json.loads(raw.decode("utf-8")) if raw else []
+                except (http.client.HTTPException, OSError) as e:
+                    last = e
+                    try:
+                        self.conn.close()
+                    except Exception:
+                        pass
+                    self.conn = None
+        raise RuntimeError(f"Không kết nối được CSDL: {last}")
+
+    def q(self, sql, args=()):
+        return self._call("q", self._bind(sql, args)) or []
+
+    def exec(self, sql, args=()):
+        bound = self._bind(sql, args)
+        if _ID_TABLES.match(bound):
+            rows = self._call("q", bound + " RETURNING id")
+            return rows[0]["id"] if rows else None
+        self._call("x", bound)
+        return None
+
+    def put_file(self, project_id, filename, data):
+        key = "blob:" + uuid.uuid4().hex
+        self.exec("INSERT INTO blobs(key, project_id, data) VALUES(?,?,?)",
+                  (key, project_id, base64.b64encode(data).decode("ascii")))
+        return key
+
+    def get_file(self, stored):
+        r = self.one("SELECT data FROM blobs WHERE key=?", (stored,))
+        if not r:
+            raise FileNotFoundError(stored)
+        return base64.b64decode(r["data"])
+
+    def del_file(self, stored):
+        self.exec("DELETE FROM blobs WHERE key=?", (stored,))
+
+
+def open_db(path, upload_dir=None):
+    """Chọn CSDL theo môi trường: Supabase nếu đủ biến môi trường, ngược lại SQLite."""
+    url, anon, key = (os.environ.get(k, "").strip() for k in ("SUPABASE_URL", "SUPABASE_ANON_KEY", "APP_DB_KEY"))
+    if url and anon and key:
+        return RemoteDB(url, anon, key)
+    return DB(path, upload_dir)

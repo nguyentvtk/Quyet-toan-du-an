@@ -299,10 +299,8 @@ def import_workbook(db, path, username="import"):
 
 def attach_source_file(db, pid, path, upload_dir, username="import"):
     """Lưu file Excel gốc làm tài liệu đính kèm để đối chiếu về sau."""
-    d = os.path.join(upload_dir, str(pid))
-    os.makedirs(d, exist_ok=True)
-    stored = os.path.join(d, f"{uuid.uuid4().hex}_{os.path.basename(path)}")
-    shutil.copy2(path, stored)
+    with open(path, "rb") as fh:
+        stored = db.put_file(pid, os.path.basename(path), fh.read())
     db.exec("INSERT INTO attachments(project_id, form, loai, filename, stored_path, size, uploaded_by, uploaded_at) "
             "VALUES(?,?,?,?,?,?,?,?)",
-            (pid, None, "khac", os.path.basename(path), stored, os.path.getsize(stored), username, now_str()))
+            (pid, None, "khac", os.path.basename(path), stored, os.path.getsize(path), username, now_str()))

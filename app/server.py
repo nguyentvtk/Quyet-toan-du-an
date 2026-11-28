@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, unquote
 
 from . import schema as S
-from .db import DB, now_str
+from .db import open_db, now_str
 from .logic import compute, validate, summarize, summary_for, num
 from .printer import render_print
 from .importer import import_workbook, attach_source_file
@@ -31,7 +31,8 @@ DATA_DIR = "/tmp/quyet_toan_data" if ON_VERCEL else os.path.join(BASE_DIR, "data
 DB_PATH = os.path.join(DATA_DIR, "quyet_toan.db")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 STATIC_DIR = os.path.join(BASE_DIR, "app", "static")
-MAX_UPLOAD = 40 * 1024 * 1024
+# Vercel giới hạn thân request ~4,5MB
+MAX_UPLOAD = (4 if ON_VERCEL else 40) * 1024 * 1024
 
 DB_INSTANCE = None
 
@@ -406,8 +407,10 @@ class Handler(BaseHTTPRequestHandler):
             a = _db().one("SELECT * FROM attachments WHERE id=?", (int(parts[1]),))
             if not a:
                 raise ApiError(404, "Không có tài liệu")
-            with open(a["stored_path"], "rb") as fh:
-                data = fh.read()
+            try:
+                data = _db().get_file(a["stored_path"])
+            except (OSError, FileNotFoundError):
+                raise ApiError(404, "Không tìm thấy nội dung tài liệu")
             ctype = mimetypes.guess_type(a["filename"])[0] or "application/octet-stream"
             return ("__raw__", 200, data, ctype, a["filename"])
 
@@ -475,15 +478,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, "Biểu mẫu không hợp lệ")
             n = int(self.headers.get("Content-Length") or 0)
             if n <= 0 or n > MAX_UPLOAD:
-                raise ApiError(413, "File rỗng hoặc vượt quá 40MB")
+                raise ApiError(413, f"File rỗng hoặc vượt quá {MAX_UPLOAD // (1024 * 1024)}MB")
             fname = unquote(self.headers.get("X-Filename") or "tai_lieu")
             fname = os.path.basename(fname)[:200] or "tai_lieu"
             data = self.rfile.read(n)
-            d = os.path.join(UPLOAD_DIR, str(pid))
-            os.makedirs(d, exist_ok=True)
-            stored = os.path.join(d, f"{uuid.uuid4().hex}_{fname}")
-            with open(stored, "wb") as fh:
-                fh.write(data)
+            stored = _db().put_file(pid, fname, data)
             aid = _db().exec(
                 "INSERT INTO attachments(project_id, form, loai, filename, stored_path, size, uploaded_by, uploaded_at) "
                 "VALUES(?,?,?,?,?,?,?,?)", (pid, form, loai, fname, stored, len(data), u["username"], now_str()))
@@ -495,8 +494,10 @@ class Handler(BaseHTTPRequestHandler):
             a = _db().one("SELECT * FROM attachments WHERE id=? AND project_id=?", (int(m2.group(1)), pid))
             if not a:
                 raise ApiError(404, "Không có tài liệu")
-            with open(a["stored_path"], "rb") as fh:
-                data = fh.read()
+            try:
+                data = _db().get_file(a["stored_path"])
+            except (OSError, FileNotFoundError):
+                raise ApiError(404, "Không tìm thấy nội dung tài liệu")
             ctype = mimetypes.guess_type(a["filename"])[0] or "application/octet-stream"
             return ("__raw__", 200, data, ctype, a["filename"])
         if m2 and method == "DELETE":
@@ -508,10 +509,7 @@ class Handler(BaseHTTPRequestHandler):
             if a["uploaded_by"] != u["username"] and u["role"] not in ("admin", "ke_toan"):
                 raise ApiError(403, "Không có quyền xóa tài liệu này")
             _db().exec("DELETE FROM attachments WHERE id=?", (a["id"],))
-            try:
-                os.remove(a["stored_path"])
-            except OSError:
-                pass
+            _db().del_file(a["stored_path"])
             _db().add_log(pid, u["username"], "XOA_DINH_KEM", new=a["filename"])
             return project_detail(pid, u)
 
@@ -551,10 +549,14 @@ def _user_out(u):
 
 # ---------------------------------------------------------------- CLI
 
-def init_db(import_dir=None, password=DEFAULT_PASSWORD):
+def init_db(import_dir=None, password=None):
+    password = password or os.environ.get("INIT_PASSWORD") or DEFAULT_PASSWORD
     global DB_INSTANCE
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
-    DB_INSTANCE = DB(DB_PATH)
+    DB_INSTANCE = open_db(DB_PATH, UPLOAD_DIR)
+    if not DB_INSTANCE.remote:
+        os.makedirs(UPLOAD_DIR, exist_ok=True)
+    if ON_VERCEL and DB_INSTANCE.remote:
+        return  # CSDL dùng chung đã được khởi tạo từ máy quản trị (lệnh init)
     if not DB_INSTANCE.one("SELECT id FROM users LIMIT 1"):
         for username, name, role in DEFAULT_USERS:
             DB_INSTANCE.create_user(username, name, role, password)
@@ -574,7 +576,7 @@ def init_db(import_dir=None, password=DEFAULT_PASSWORD):
 def serve(host, port):
     global DB_INSTANCE
     if DB_INSTANCE is None:
-        DB_INSTANCE = DB(DB_PATH)
+        DB_INSTANCE = open_db(DB_PATH, UPLOAD_DIR)
     httpd = ThreadingHTTPServer((host, port), Handler)
     print(f"Quyết toán dự án đang chạy: http://{host}:{port}")
     try:
