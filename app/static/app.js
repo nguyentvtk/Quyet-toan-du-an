@@ -103,7 +103,8 @@ async function openUsersDialog() {
       ${okMsg ? `<div class="msg ok">${esc(okMsg)}</div>` : ""}
       <div class="tbl-wrap"><table class="g"><thead><tr><th>Tài khoản</th><th>Họ tên</th><th>Vai trò</th><th></th></tr></thead><tbody>
       ${users.map((x) => `<tr><td>${esc(x.username)}${x.active ? "" : ` <span class="muted">(đã khóa)</span>`}</td><td>${esc(x.full_name)}</td><td>${esc(x.role_label)}</td>
-        <td>${x.username === S.me.username ? `<span class="muted">Tài khoản của bạn</span>` : `<button class="ghost sm" data-uid="${x.id}">Đặt lại mật khẩu</button>
+        <td><button class="ghost sm" data-edit="${x.id}">Sửa</button>
+          ${x.username === S.me.username ? `<span class="muted">Tài khoản của bạn</span>` : `<button class="ghost sm" data-uid="${x.id}">Đặt lại mật khẩu</button>
           <button class="ghost sm" data-lock="${x.id}">${x.active ? "Khóa" : "Mở khóa"}</button>`}</td></tr>`).join("")}
       </tbody></table></div>
       <div class="actions" style="justify-content:space-between;margin-top:12px">
@@ -112,6 +113,9 @@ async function openUsersDialog() {
     document.getElementById("us-close").onclick = close;
     document.getElementById("us-logs").onclick = showLogs;
     document.getElementById("us-add").onclick = showCreate;
+    box.querySelectorAll("button[data-edit]").forEach((b) => {
+      b.onclick = () => showEdit(users.find((x) => String(x.id) === b.dataset.edit));
+    });
     box.querySelectorAll("button[data-lock]").forEach((b) => {
       b.onclick = async () => {
         const t = users.find((x) => String(x.id) === b.dataset.lock);
@@ -126,6 +130,49 @@ async function openUsersDialog() {
     box.querySelectorAll("button[data-uid]").forEach((b) => {
       b.onclick = () => showReset(users.find((x) => String(x.id) === b.dataset.uid));
     });
+  };
+
+  const showEdit = (t) => {
+    const self = t.username === S.me.username;
+    box.innerHTML = `<h2 id="us-title">Sửa tài khoản</h2>
+      <p>Tài khoản <b>${esc(t.username)}</b>. Tên đăng nhập không đổi được.</p>
+      <div id="us-msg"></div>
+      <div style="margin-bottom:10px"><label for="ed-name">Họ tên</label><input id="ed-name" autocomplete="off" value="${esc(t.full_name)}"></div>
+      <div style="margin-bottom:10px"><label for="ed-role">Vai trò${self ? " (không tự đổi vai trò của mình)" : ""}</label><select id="ed-role" ${self ? "disabled" : ""}>
+        ${Object.entries(S.meta.roles).map(([k, v]) => `<option value="${esc(k)}" ${k === t.role ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
+      <div id="ed-admin-wrap" style="margin-bottom:12px;display:none"><label for="ed-admin">Mật khẩu của bạn (để xác nhận đổi vai trò)</label><input id="ed-admin" type="password" autocomplete="current-password">
+        <p class="muted" style="font-size:12px;margin:6px 0 0">Vai trò mới có hiệu lực ngay, kể cả khi người này đang đăng nhập.</p></div>
+      <div class="actions" style="justify-content:flex-end">
+        <button class="ghost" id="us-back">Quay lại</button>
+        <button id="us-save">Lưu</button>
+      </div>`;
+    const val = (id) => document.getElementById(id).value;
+    const msg = (m) => { document.getElementById("us-msg").innerHTML = `<div class="msg err">${esc(m)}</div>`; box.scrollTop = 0; };
+    const roleChanged = () => val("ed-role") !== t.role;
+    document.getElementById("ed-role").onchange = () => {
+      document.getElementById("ed-admin-wrap").style.display = roleChanged() ? "" : "none";
+    };
+    const save = async () => {
+      const full_name = val("ed-name").trim();
+      if (!full_name) return msg("Nhập họ tên");
+      if (!roleChanged() && full_name === t.full_name) return showList();
+      if (roleChanged() && !val("ed-admin")) return msg("Nhập mật khẩu của bạn để xác nhận đổi vai trò");
+      const btn = document.getElementById("us-save");
+      btn.disabled = true;
+      try {
+        await api("POST", `/api/users/${t.id}/profile`, { full_name, role: val("ed-role"), admin_password: val("ed-admin") });
+        if (self) {
+          S.me.full_name = full_name;
+          const nm = document.querySelector("#userbox span");
+          if (nm) nm.innerHTML = `${esc(S.me.full_name)} · <b>${esc(S.me.role_label)}</b>`;
+        }
+        await showList(`Đã cập nhật tài khoản ${t.username}.`);
+      } catch (e) { btn.disabled = false; msg(e.message); }
+    };
+    document.getElementById("us-back").onclick = () => showList();
+    document.getElementById("us-save").onclick = save;
+    ov.onkeydown = (e) => { if (e.key === "Escape") close(); else if (e.key === "Enter" && e.target.tagName !== "SELECT") save(); };
+    document.getElementById("ed-name").focus();
   };
 
   const showCreate = () => {
@@ -166,15 +213,15 @@ async function openUsersDialog() {
   };
 
   const ACC_ACT = { DOI_MAT_KHAU: "Tự đổi mật khẩu", DAT_LAI_MAT_KHAU: "Quản trị đặt lại mật khẩu",
-    TAO_TAI_KHOAN: "Tạo tài khoản", KHOA_TAI_KHOAN: "Khóa tài khoản", MO_KHOA_TAI_KHOAN: "Mở khóa tài khoản" };
+    TAO_TAI_KHOAN: "Tạo tài khoản", SUA_TAI_KHOAN: "Sửa tài khoản", KHOA_TAI_KHOAN: "Khóa tài khoản", MO_KHOA_TAI_KHOAN: "Mở khóa tài khoản" };
   const showLogs = async () => {
     box.innerHTML = `<h2 id="us-title">Nhật ký tài khoản</h2><p class="muted">Đang tải…</p>`;
     let body;
     try {
       const logs = (await api("GET", "/api/users/logs")).logs;
       body = logs.length
-        ? `<div class="tbl-wrap"><table class="g"><thead><tr><th>Thời điểm</th><th>Người thực hiện</th><th>Thao tác</th><th>Tài khoản</th></tr></thead><tbody>
-          ${logs.map((l) => `<tr><td>${esc(l.ts)}</td><td>${esc(l.username)}</td><td>${esc(ACC_ACT[l.action] || l.action)}</td><td>${esc(l.target || "")}</td></tr>`).join("")}
+        ? `<div class="tbl-wrap"><table class="g"><thead><tr><th>Thời điểm</th><th>Người thực hiện</th><th>Thao tác</th><th>Tài khoản</th><th>Chi tiết</th></tr></thead><tbody>
+          ${logs.map((l) => `<tr><td>${esc(l.ts)}</td><td>${esc(l.username)}</td><td>${esc(ACC_ACT[l.action] || l.action)}</td><td>${esc(l.target || "")}</td><td>${esc(["TAO_TAI_KHOAN", "SUA_TAI_KHOAN"].includes(l.action) ? l.note || "" : "")}</td></tr>`).join("")}
           </tbody></table></div><p class="muted" style="font-size:12px">Hiện tối đa 200 dòng gần nhất. Nhật ký không lưu mật khẩu.</p>`
         : `<p class="muted">Chưa có thao tác nào về tài khoản.</p>`;
     } catch (e) { body = `<div class="msg err">${esc(e.message)}</div>`; }

@@ -441,6 +441,30 @@ class Handler(BaseHTTPRequestHandler):
                     _db().add_account_log(u["username"], "MO_KHOA_TAI_KHOAN" if active else "KHOA_TAI_KHOAN",
                                           target["username"])
                 return {"ok": True}
+            if len(parts) == 3 and parts[1].isdigit() and parts[2] == "profile" and method == "POST":
+                body = self._body_json()
+                target = _db().one("SELECT * FROM users WHERE id=?", (int(parts[1]),))
+                if not target:
+                    raise ApiError(404, "Không tìm thấy người dùng")
+                full_name = (body.get("full_name") or "").strip()
+                role = body.get("role") or ""
+                if not full_name or len(full_name) > 100:
+                    raise ApiError(400, "Nhập họ tên (tối đa 100 ký tự)")
+                if role not in S.ROLES:
+                    raise ApiError(400, "Vai trò không hợp lệ")
+                changes = []
+                if full_name != target["full_name"]:
+                    changes.append(f"Họ tên: {target['full_name']} → {full_name}")
+                if role != target["role"]:
+                    if target["id"] == u["id"]:
+                        raise ApiError(400, "Không thể đổi vai trò của chính bạn")
+                    if not _db().check_login(u["username"], body.get("admin_password") or ""):
+                        raise ApiError(400, "Mật khẩu quản trị không đúng")
+                    changes.append(f"Vai trò: {S.ROLES.get(target['role'], target['role'])} → {S.ROLES[role]}")
+                if changes:
+                    _db().exec("UPDATE users SET full_name=?, role=? WHERE id=?", (full_name, role, target["id"]))
+                    _db().add_account_log(u["username"], "SUA_TAI_KHOAN", target["username"], "; ".join(changes))
+                return {"ok": True, "changed": bool(changes)}
             if parts == ["users", "logs"] and method == "GET":
                 return {"logs": _db().account_logs()}
             if len(parts) == 3 and parts[1].isdigit() and parts[2] == "password" and method == "POST":
