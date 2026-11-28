@@ -28,6 +28,11 @@ class VercelHandler(_srv.Handler):
                 self.path = route + ("?" + urlencode(rest) if rest else "")
         return ok
 
+    def end_headers(self):  # DEBUG TẠM
+        self.send_header("X-Debug-Path", str(getattr(self, "path", "")))
+        self.send_header("X-Debug-Raw", str(getattr(self, "raw_requestline", b"")))
+        super().end_headers()
+
 
 _srv.init_db()  # tạo CSDL (/tmp) và tài khoản mẫu nếu chưa có
 handler = VercelHandler
