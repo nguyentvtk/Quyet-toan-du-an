@@ -51,6 +51,7 @@ DEFAULT_USERS = [
     ("lanhdao", "Lãnh đạo ký", "lanh_dao"),
 ]
 DEFAULT_PASSWORD = "Hsqt@2026"
+FAILED_LOGIN_LOG_CAP = 30   # số dòng "đăng nhập thất bại" tối đa ghi trong 10 phút
 
 
 class ApiError(Exception):
@@ -359,18 +360,34 @@ class Handler(BaseHTTPRequestHandler):
             ctype += "; charset=utf-8"
         self._send_bytes(200, data, ctype)
 
+    def _client_note(self):
+        """Địa chỉ IP của trình duyệt (qua proxy của Vercel nếu có) để ghi nhật ký đăng nhập."""
+        fwd = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        ip = fwd or (self.client_address[0] if self.client_address else "")
+        return ("IP " + ip[:45]) if ip else None
+
     # --- định tuyến API ---
     def _route(self, method, parts, qs):
         if parts == ["login"] and method == "POST":
             body = self._body_json()
-            u = _db().check_login((body.get("username") or "").strip(), body.get("password") or "")
+            username = (body.get("username") or "").strip()
+            u = _db().check_login(username, body.get("password") or "")
             if not u:
+                # Giới hạn số dòng ghi để người ngoài không làm đầy nhật ký bằng cách thử liên tục.
+                if _db().recent_account_log_count("DANG_NHAP_THAT_BAI", 600) < FAILED_LOGIN_LOG_CAP:
+                    name = username[:64] or "(trống)"
+                    _db().add_account_log(name, "DANG_NHAP_THAT_BAI", name, self._client_note())
                 raise ApiError(401, "Sai tên đăng nhập hoặc mật khẩu")
             token = _db().new_session(u["id"])
+            _db().add_account_log(u["username"], "DANG_NHAP", u["username"], self._client_note())
             return {"token": token, "user": _user_out(u)}
         if parts == ["logout"] and method == "POST":
             auth = self.headers.get("Authorization", "")
-            _db().delete_session(auth[7:] if auth.startswith("Bearer ") else "")
+            token = auth[7:] if auth.startswith("Bearer ") else ""
+            who = _db().user_by_token(token)
+            _db().delete_session(token)
+            if who:
+                _db().add_account_log(who["username"], "DANG_XUAT", who["username"], self._client_note())
             return {"ok": True}
         if parts == ["meta"] and method == "GET":
             return {
@@ -480,7 +497,7 @@ class Handler(BaseHTTPRequestHandler):
                                       f"{target['full_name']} · {S.ROLES.get(target['role'], target['role'])}")
                 return {"ok": True}
             if parts == ["users", "logs"] and method == "GET":
-                return {"logs": _db().account_logs()}
+                return {"logs": _db().account_logs(kind=(qs.get("kind") or [None])[0])}
             if len(parts) == 3 and parts[1].isdigit() and parts[2] == "password" and method == "POST":
                 body = self._body_json()
                 target = _db().one("SELECT * FROM users WHERE id=?", (int(parts[1]),))

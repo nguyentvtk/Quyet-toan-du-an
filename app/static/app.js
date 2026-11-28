@@ -112,7 +112,7 @@ async function openUsersDialog() {
         <span><button class="ghost" id="us-add">+ Tạo tài khoản</button>
         <button class="ghost" id="us-logs">Nhật ký tài khoản</button></span><button id="us-close">Đóng</button></div>`;
     document.getElementById("us-close").onclick = close;
-    document.getElementById("us-logs").onclick = showLogs;
+    document.getElementById("us-logs").onclick = () => showLogs();
     document.getElementById("us-add").onclick = showCreate;
     box.querySelectorAll("button[data-del]").forEach((b) => {
       b.onclick = () => showDelete(users.find((x) => String(x.id) === b.dataset.del));
@@ -246,21 +246,27 @@ async function openUsersDialog() {
   };
 
   const ACC_ACT = { DOI_MAT_KHAU: "Tự đổi mật khẩu", DAT_LAI_MAT_KHAU: "Quản trị đặt lại mật khẩu",
-    TAO_TAI_KHOAN: "Tạo tài khoản", SUA_TAI_KHOAN: "Sửa tài khoản", KHOA_TAI_KHOAN: "Khóa tài khoản", MO_KHOA_TAI_KHOAN: "Mở khóa tài khoản", XOA_TAI_KHOAN: "Xóa tài khoản" };
-  const showLogs = async () => {
-    box.innerHTML = `<h2 id="us-title">Nhật ký tài khoản</h2><p class="muted">Đang tải…</p>`;
+    TAO_TAI_KHOAN: "Tạo tài khoản", SUA_TAI_KHOAN: "Sửa tài khoản", KHOA_TAI_KHOAN: "Khóa tài khoản", MO_KHOA_TAI_KHOAN: "Mở khóa tài khoản", XOA_TAI_KHOAN: "Xóa tài khoản",
+    DANG_NHAP: "Đăng nhập", DANG_NHAP_THAT_BAI: "Đăng nhập thất bại", DANG_XUAT: "Đăng xuất" };
+  const LOG_KINDS = [["manage", "Quản lý tài khoản"], ["login", "Đăng nhập"], ["", "Tất cả"]];
+  const NOTE_ACTS = ["TAO_TAI_KHOAN", "SUA_TAI_KHOAN", "XOA_TAI_KHOAN", "DANG_NHAP", "DANG_NHAP_THAT_BAI", "DANG_XUAT"];
+  const showLogs = async (kind = "manage") => {
+    const tabs = `<div class="actions" style="margin-bottom:10px">${LOG_KINDS.map(([k, label]) =>
+      `<button class="${k === kind ? "" : "ghost"} sm" data-kind="${k}" aria-pressed="${k === kind}">${label}</button>`).join("")}</div>`;
+    box.innerHTML = `<h2 id="us-title">Nhật ký tài khoản</h2>${tabs}<p class="muted">Đang tải…</p>`;
     let body;
     try {
-      const logs = (await api("GET", "/api/users/logs")).logs;
+      const logs = (await api("GET", "/api/users/logs" + (kind ? "?kind=" + kind : ""))).logs;
       body = logs.length
         ? `<div class="tbl-wrap"><table class="g"><thead><tr><th>Thời điểm</th><th>Người thực hiện</th><th>Thao tác</th><th>Tài khoản</th><th>Chi tiết</th></tr></thead><tbody>
-          ${logs.map((l) => `<tr><td>${esc(l.ts)}</td><td>${esc(l.username)}</td><td>${esc(ACC_ACT[l.action] || l.action)}</td><td>${esc(l.target || "")}</td><td>${esc(["TAO_TAI_KHOAN", "SUA_TAI_KHOAN", "XOA_TAI_KHOAN"].includes(l.action) ? l.note || "" : "")}</td></tr>`).join("")}
+          ${logs.map((l) => `<tr><td>${esc(l.ts)}</td><td>${esc(l.username)}</td><td>${esc(ACC_ACT[l.action] || l.action)}</td><td>${esc(l.target || "")}</td><td>${esc(NOTE_ACTS.includes(l.action) ? l.note || "" : "")}</td></tr>`).join("")}
           </tbody></table></div><p class="muted" style="font-size:12px">Hiện tối đa 200 dòng gần nhất. Nhật ký không lưu mật khẩu.</p>`
-        : `<p class="muted">Chưa có thao tác nào về tài khoản.</p>`;
+        : `<p class="muted">Chưa có dòng nhật ký nào trong mục này.</p>`;
     } catch (e) { body = `<div class="msg err">${esc(e.message)}</div>`; }
-    box.innerHTML = `<h2 id="us-title">Nhật ký tài khoản</h2>${body}
+    box.innerHTML = `<h2 id="us-title">Nhật ký tài khoản</h2>${tabs}${body}
       <div class="actions" style="justify-content:space-between;margin-top:12px">
         <button class="ghost" id="us-back">Quay lại</button><button id="us-close">Đóng</button></div>`;
+    box.querySelectorAll("button[data-kind]").forEach((b) => { b.onclick = () => showLogs(b.dataset.kind); });
     document.getElementById("us-back").onclick = () => showList();
     document.getElementById("us-close").onclick = close;
   };

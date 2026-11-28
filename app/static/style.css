@@ -79,3 +79,4 @@ td.num input { text-align: right; }
 @media print { .overlay { display: none; } }
 .dialog.wide { max-width: 640px; max-height: calc(100vh - 32px); overflow: auto; }
 .dialog table.g button { white-space: nowrap; }
+.dialog table.g td { overflow-wrap: anywhere; }

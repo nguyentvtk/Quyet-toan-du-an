@@ -143,9 +143,19 @@ class BaseDB:
         self.exec("INSERT INTO account_logs(ts, username, action, target, note) VALUES(?,?,?,?,?)",
                   (now_str(), username, action, target, note))
 
-    def account_logs(self, limit=200):
+    def account_logs(self, limit=200, kind=None):
+        """kind: 'login' = đăng nhập/đăng xuất, 'manage' = quản lý tài khoản, None = tất cả."""
+        where, args = "", []
+        if kind in ("login", "manage"):
+            where = "WHERE action %s ? " % ("LIKE" if kind == "login" else "NOT LIKE")
+            args.append("DANG_%")
         return self.q("SELECT id, ts, username, action, target, note FROM account_logs "
-                      "ORDER BY id DESC LIMIT ?", (int(limit),))
+                      + where + "ORDER BY id DESC LIMIT ?", (*args, int(limit)))
+
+    def recent_account_log_count(self, action, seconds):
+        since = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() + 7 * 3600 - seconds))
+        row = self.one("SELECT COUNT(*) AS n FROM account_logs WHERE action=? AND ts>=?", (action, since))
+        return int(row["n"]) if row else 0
 
     # ---- projects & forms ----
     def add_log(self, project_id, username, action, form=None, field=None, old=None, new=None, note=None):
