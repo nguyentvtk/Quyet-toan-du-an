@@ -25,7 +25,9 @@ from .printer import render_print
 from .importer import import_workbook, attach_source_file
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = os.path.join(BASE_DIR, "data")
+# Trên Vercel chỉ /tmp được ghi (và không bền vững giữa các lần khởi động)
+ON_VERCEL = bool(os.environ.get("VERCEL"))
+DATA_DIR = "/tmp/quyet_toan_data" if ON_VERCEL else os.path.join(BASE_DIR, "data")
 DB_PATH = os.path.join(DATA_DIR, "quyet_toan.db")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 STATIC_DIR = os.path.join(BASE_DIR, "app", "static")
