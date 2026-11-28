@@ -86,6 +86,16 @@ Thêm/sửa biểu mẫu: chỉnh `FORMS` trong `schema.py` (trường, cột, q
 - **Mẫu 04 của Nạo vét và Trường**: mục "Xây dựng" chỉ có số tổng, không có chi tiết hạng mục. Importer lấy dòng tổng làm một khoản "(trọn gói)".
 - Mẫu 07 ND.03.12 có STT đánh sai thứ tự (dòng 16 ghi "3" sau dòng "4"). Còn công nợ "Phải trả" ở cả 4 dự án, webapp ghi nhận ở mức lưu ý.
 
+## Triển khai trên Vercel + Supabase
+
+Bản chạy trên mạng: Vercel (function Python, `api/index.py`, `vercel.json`) + Postgres trên Supabase (`supabase/schema.sql`).
+
+- Khi có đủ 3 biến môi trường `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `APP_DB_KEY`, ứng dụng dùng Supabase; nếu thiếu thì dùng SQLite (trên Vercel là `/tmp`, **không bền**).
+- Bảng nằm trong schema `app`, không lộ qua REST. Ứng dụng gọi hàm `public.qt_rpc` kèm khóa `APP_DB_KEY`; CSDL chỉ lưu băm SHA-256 của khóa.
+- Khởi tạo dữ liệu từ máy quản trị: đặt 3 biến trên và `INIT_PASSWORD` (mật khẩu ban đầu cho 5 tài khoản), rồi chạy `python3 -m app.server init --dir ..`.
+- File đính kèm lưu trong CSDL, tối đa 4MB mỗi file (giới hạn của Vercel).
+- Không đưa khóa hay mật khẩu vào repo; thư mục `data/` đã bị loại khỏi git.
+
 ## Giới hạn hiện tại
 
 - Kết xuất Excel (`.xlsx`, nút "Excel biểu này" hoặc "Tải Excel toàn bộ hồ sơ") tái tạo bố cục các mẫu theo mẫu gốc nhưng **không phải bản sao từng ô** của file nguồn, vì vị trí dòng khác nhau giữa các dự án. Các ô tổng và cột "Tăng/giảm" được ghi thành công thức để Excel tính lại (Mẫu 04: cộng các dòng chi phí, chênh lệch = đề nghị QT − TMĐT; Mẫu 07: cột phải thu/phải trả chỉ cộng các dòng dương, khớp cách tính của hệ thống).
