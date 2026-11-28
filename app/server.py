@@ -34,6 +34,14 @@ STATIC_DIR = os.path.join(BASE_DIR, "app", "static")
 MAX_UPLOAD = 40 * 1024 * 1024
 
 DB_INSTANCE = None
+
+
+def _db():
+    """Trả về CSDL; tự khởi tạo nếu chưa có (cần cho môi trường serverless như Vercel)."""
+    global DB_INSTANCE
+    if DB_INSTANCE is None:
+        init_db()
+    return DB_INSTANCE
 DEFAULT_USERS = [
     ("admin", "Quản trị hệ thống", "admin"),
     ("bqlda", "Ban QLDA (nhập liệu)", "ban_qlda"),
@@ -55,20 +63,20 @@ class ApiError(Exception):
 # ---------------------------------------------------------------- nghiệp vụ
 
 def project_row(pid):
-    p = DB_INSTANCE.one("SELECT * FROM projects WHERE id=?", (pid,))
+    p = _db().one("SELECT * FROM projects WHERE id=?", (pid,))
     if not p:
         raise ApiError(404, "Không tìm thấy dự án")
     return p
 
 
 def attachments_of(pid):
-    return DB_INSTANCE.q(
+    return _db().q(
         "SELECT id, form, loai, filename, size, uploaded_by, uploaded_at FROM attachments "
         "WHERE project_id=? ORDER BY id", (pid,))
 
 
 def build_checks(pid):
-    forms = DB_INSTANCE.get_forms(pid)
+    forms = _db().get_forms(pid)
     for code in S.FORM_BY_CODE:
         forms.setdefault(code, S.default_form_data(code))
     calc = compute(forms)
@@ -291,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
     def _user(self):
         auth = self.headers.get("Authorization", "")
         token = auth[7:] if auth.startswith("Bearer ") else ""
-        u = DB_INSTANCE.user_by_token(token)
+        u = _db().user_by_token(token)
         if not u:
             raise ApiError(401, "Chưa đăng nhập hoặc phiên đã hết hạn")
         return u
@@ -349,14 +357,14 @@ class Handler(BaseHTTPRequestHandler):
     def _route(self, method, parts, qs):
         if parts == ["login"] and method == "POST":
             body = self._body_json()
-            u = DB_INSTANCE.check_login((body.get("username") or "").strip(), body.get("password") or "")
+            u = _db().check_login((body.get("username") or "").strip(), body.get("password") or "")
             if not u:
                 raise ApiError(401, "Sai tên đăng nhập hoặc mật khẩu")
-            token = DB_INSTANCE.new_session(u["id"])
+            token = _db().new_session(u["id"])
             return {"token": token, "user": _user_out(u)}
         if parts == ["logout"] and method == "POST":
             auth = self.headers.get("Authorization", "")
-            DB_INSTANCE.delete_session(auth[7:] if auth.startswith("Bearer ") else "")
+            _db().delete_session(auth[7:] if auth.startswith("Bearer ") else "")
             return {"ok": True}
         if parts == ["meta"] and method == "GET":
             return {
@@ -371,7 +379,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if parts == ["projects"] and method == "GET":
             out = []
-            for p in DB_INSTANCE.q("SELECT * FROM projects ORDER BY id"):
+            for p in _db().q("SELECT * FROM projects ORDER BY id"):
                 _, _, w = build_checks(p["id"])
                 out.append({**p, "status_label": S.STATUSES.get(p["status"]), "counts": summarize(w)})
             return {"projects": out}
@@ -382,15 +390,15 @@ class Handler(BaseHTTPRequestHandler):
             ten = (body.get("ten_du_an") or "").strip()
             if not ten:
                 raise ApiError(400, "Thiếu tên dự án")
-            pid = DB_INSTANCE.exec("INSERT INTO projects(ten_du_an, ma_du_an, status, created_at, created_by, updated_at) "
+            pid = _db().exec("INSERT INTO projects(ten_du_an, ma_du_an, status, created_at, created_by, updated_at) "
                                    "VALUES(?,?,?,?,?,?)", (ten, (body.get("ma_du_an") or "").strip(), "nhap", now_str(), u["username"], now_str()))
             for code in S.FORM_BY_CODE:
-                DB_INSTANCE.save_form(pid, code, S.default_form_data(code), u["username"])
-            DB_INSTANCE.add_log(pid, u["username"], "TAO_DU_AN", note=ten)
+                _db().save_form(pid, code, S.default_form_data(code), u["username"])
+            _db().add_log(pid, u["username"], "TAO_DU_AN", note=ten)
             return project_detail(pid, u)
 
         if len(parts) == 2 and parts[0] == "attachments" and parts[1].isdigit() and method == "GET":
-            a = DB_INSTANCE.one("SELECT * FROM attachments WHERE id=?", (int(parts[1]),))
+            a = _db().one("SELECT * FROM attachments WHERE id=?", (int(parts[1]),))
             if not a:
                 raise ApiError(404, "Không có tài liệu")
             with open(a["stored_path"], "rb") as fh:
@@ -416,14 +424,14 @@ class Handler(BaseHTTPRequestHandler):
             if p["status"] == "khoa" and u["role"] != "admin":
                 raise ApiError(423, "Hồ sơ đã khóa, không thể sửa")
             body = self._body_json()
-            old = DB_INSTANCE.get_forms(pid).get(code) or S.default_form_data(code)
+            old = _db().get_forms(pid).get(code) or S.default_form_data(code)
             # quyền từng ô được kiểm tra trong sanitize_form; không đổi gì thì không ghi
             new, logs = sanitize_form(code, body.get("data") or {}, old, u["role"], p["status"])
             if not logs:
                 return project_detail(pid, u)
-            DB_INSTANCE.save_form(pid, code, {**old, **new}, u["username"])
+            _db().save_form(pid, code, {**old, **new}, u["username"])
             for lg in logs:
-                DB_INSTANCE.add_log(pid, u["username"], "SUA", form=code, field=lg["field"], old=lg["old"], new=lg["new"])
+                _db().add_log(pid, u["username"], "SUA", form=code, field=lg["field"], old=lg["old"], new=lg["new"])
             return project_detail(pid, u)
 
         if sub == "transition" and method == "POST":
@@ -441,14 +449,14 @@ class Handler(BaseHTTPRequestHandler):
                 errs = [x for x in w if x["severity"] == "error"]
                 if errs:
                     raise ApiError(409, "Hồ sơ còn lỗi số liệu, chưa thể chuyển bước", extra=errs)
-            DB_INSTANCE.exec("UPDATE projects SET status=?, updated_at=? WHERE id=?", (t["to"], now_str(), pid))
-            DB_INSTANCE.add_log(pid, u["username"], "CHUYEN_TRANG_THAI", note=f"{action}: {p['status']} -> {t['to']}"
+            _db().exec("UPDATE projects SET status=?, updated_at=? WHERE id=?", (t["to"], now_str(), pid))
+            _db().add_log(pid, u["username"], "CHUYEN_TRANG_THAI", note=f"{action}: {p['status']} -> {t['to']}"
                                 + (f" | {note}" if note else ""))
             return project_detail(pid, u)
 
         if sub == "logs" and method == "GET":
             limit = min(int((qs.get("limit") or ["500"])[0]), 2000)
-            rows = DB_INSTANCE.q("SELECT * FROM logs WHERE project_id=? ORDER BY id DESC LIMIT ?", (pid, limit))
+            rows = _db().q("SELECT * FROM logs WHERE project_id=? ORDER BY id DESC LIMIT ?", (pid, limit))
             return {"logs": rows}
 
         if sub == "attachments" and method == "POST":
@@ -471,15 +479,15 @@ class Handler(BaseHTTPRequestHandler):
             stored = os.path.join(d, f"{uuid.uuid4().hex}_{fname}")
             with open(stored, "wb") as fh:
                 fh.write(data)
-            aid = DB_INSTANCE.exec(
+            aid = _db().exec(
                 "INSERT INTO attachments(project_id, form, loai, filename, stored_path, size, uploaded_by, uploaded_at) "
                 "VALUES(?,?,?,?,?,?,?,?)", (pid, form, loai, fname, stored, len(data), u["username"], now_str()))
-            DB_INSTANCE.add_log(pid, u["username"], "DINH_KEM", form=form, field=S.ATTACH_TYPES[loai], new=fname)
+            _db().add_log(pid, u["username"], "DINH_KEM", form=form, field=S.ATTACH_TYPES[loai], new=fname)
             return project_detail(pid, u)
 
         m2 = re.fullmatch(r"attachments/(\d+)", sub)
         if m2 and method == "GET":
-            a = DB_INSTANCE.one("SELECT * FROM attachments WHERE id=? AND project_id=?", (int(m2.group(1)), pid))
+            a = _db().one("SELECT * FROM attachments WHERE id=? AND project_id=?", (int(m2.group(1)), pid))
             if not a:
                 raise ApiError(404, "Không có tài liệu")
             with open(a["stored_path"], "rb") as fh:
@@ -487,19 +495,19 @@ class Handler(BaseHTTPRequestHandler):
             ctype = mimetypes.guess_type(a["filename"])[0] or "application/octet-stream"
             return ("__raw__", 200, data, ctype, a["filename"])
         if m2 and method == "DELETE":
-            a = DB_INSTANCE.one("SELECT * FROM attachments WHERE id=? AND project_id=?", (int(m2.group(1)), pid))
+            a = _db().one("SELECT * FROM attachments WHERE id=? AND project_id=?", (int(m2.group(1)), pid))
             if not a:
                 raise ApiError(404, "Không có tài liệu")
             if project_row(pid)["status"] == "khoa":
                 raise ApiError(423, "Hồ sơ đã khóa")
             if a["uploaded_by"] != u["username"] and u["role"] not in ("admin", "ke_toan"):
                 raise ApiError(403, "Không có quyền xóa tài liệu này")
-            DB_INSTANCE.exec("DELETE FROM attachments WHERE id=?", (a["id"],))
+            _db().exec("DELETE FROM attachments WHERE id=?", (a["id"],))
             try:
                 os.remove(a["stored_path"])
             except OSError:
                 pass
-            DB_INSTANCE.add_log(pid, u["username"], "XOA_DINH_KEM", new=a["filename"])
+            _db().add_log(pid, u["username"], "XOA_DINH_KEM", new=a["filename"])
             return project_detail(pid, u)
 
         if sub == "export" and method == "GET":
@@ -511,7 +519,7 @@ class Handler(BaseHTTPRequestHandler):
             forms, calc, _ = build_checks(pid)
             codes = list(S.FORM_BY_CODE.keys()) if code == "all" else [code]
             data = build_workbook(p, forms, calc, codes)
-            DB_INSTANCE.add_log(pid, u["username"], "KET_XUAT_EXCEL", form=code,
+            _db().add_log(pid, u["username"], "KET_XUAT_EXCEL", form=code,
                                 note=f"Xuất Excel ({S.STATUSES.get(p['status'])})")
             fname = f"QuyetToan_{p['ma_du_an'] or pid}_{code}.xlsx"
             return ("__raw__", 200, data,
@@ -524,7 +532,7 @@ class Handler(BaseHTTPRequestHandler):
             p = project_row(pid)
             forms, calc, warnings = build_checks(pid)
             html = render_print(p, forms, calc, warnings, code, u["full_name"])
-            DB_INSTANCE.add_log(pid, u["username"], "KET_XUAT", form=code,
+            _db().add_log(pid, u["username"], "KET_XUAT", form=code,
                                 note=f"In/kết xuất biểu mẫu ({S.STATUSES.get(p['status'])})")
             return ("__raw__", 200, html.encode("utf-8"), "text/html; charset=utf-8", None)
 
